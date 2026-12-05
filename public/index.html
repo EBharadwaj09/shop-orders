@@ -1,0 +1,75 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shop Order Manager</title>
+<style>
+body{font-family:system-ui;max-width:720px;margin:32px auto;padding:0 16px;color:#1c2430}
+input,select,button{font:inherit;padding:7px 10px;margin:3px 0;border:1px solid #b8c0cc;border-radius:6px}
+button{background:#1f4e9c;color:#fff;border-color:#1f4e9c;cursor:pointer}
+table{width:100%;border-collapse:collapse;margin-top:12px}td,th{border-bottom:1px solid #dde2ea;padding:8px;text-align:left}
+#error{color:#b00020}
+</style>
+<h1>Shop Order Manager</h1>
+<p id="error"></p>
+<section id="auth">
+  <form id="authForm">
+    <input name="username" placeholder="Username" required>
+    <input name="password" type="password" placeholder="Password (8+ characters)" required>
+    <button value="login">Log in</button> <button value="register">Create account</button>
+  </form>
+</section>
+<section id="app" hidden>
+  <button id="logout">Log out</button>
+  <p id="summary"></p>
+  <form id="orderForm">
+    <input name="customer" placeholder="Customer" required>
+    <input name="item" placeholder="Item" required>
+    <input name="amount" type="number" step="0.01" min="0.01" placeholder="Amount (₹)" required>
+    <button>Add order</button>
+  </form>
+  <input id="search" placeholder="Search customer or item">
+  <table><thead><tr><th>Customer</th><th>Item</th><th>Amount</th><th>Status</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+</section>
+<script>
+const $ = (id) => document.getElementById(id);
+async function api(url, method = 'GET', body) {
+  const res = await fetch(url, { method, headers: body && { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error);
+  return data;
+}
+const show = (loggedIn) => { $('auth').hidden = loggedIn; $('app').hidden = !loggedIn; };
+// Run an action and show any error on the page.
+const run = async (fn) => { try { $('error').textContent = ''; await fn(); } catch (e) { $('error').textContent = e.message; } };
+// textContent (not innerHTML) keeps typed text from running as code.
+const cell = (content) => { const td = document.createElement('td'); td.append(content); return td; };
+
+async function load() {
+  const { orders, summary } = await api('/api/orders?search=' + encodeURIComponent($('search').value));
+  show(true);
+  $('summary').textContent = `Orders: ${summary.count} | Total: ₹${summary.total} | Pending: ₹${summary.pending}`;
+  $('rows').replaceChildren(...orders.map((o) => {
+    const select = document.createElement('select');
+    for (const s of ['pending', 'paid', 'delivered']) select.add(new Option(s, s, false, s === o.status));
+    select.onchange = () => run(async () => { await api('/api/orders/' + o.id, 'PATCH', { status: select.value }); await load(); });
+    const del = Object.assign(document.createElement('button'), { textContent: 'Delete' });
+    del.onclick = () => confirm('Delete this order?') && run(async () => { await api('/api/orders/' + o.id, 'DELETE'); await load(); });
+    const tr = document.createElement('tr');
+    tr.append(cell(o.customer), cell(o.item), cell('₹' + o.amount), cell(select), cell(del));
+    return tr;
+  }));
+}
+
+$('authForm').onsubmit = (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  run(async () => { await api('/api/' + e.submitter.value, 'POST', data); e.target.reset(); await load(); });
+};
+$('orderForm').onsubmit = (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  run(async () => { await api('/api/orders', 'POST', { ...data, amount: Number(data.amount) }); e.target.reset(); await load(); });
+};
+$('search').oninput = () => run(load);
+$('logout').onclick = () => run(async () => { await api('/api/logout', 'POST', {}); show(false); });
+load().catch(() => show(false));
+</script>
